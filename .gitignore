@@ -1,0 +1,10 @@
+(
+echo node_modules/
+echo .next/
+echo .env
+echo .env.local
+echo *.zip
+) > .gitignore
+if exist *.zip del /f /q *.zip
+npm install
+npm run build
