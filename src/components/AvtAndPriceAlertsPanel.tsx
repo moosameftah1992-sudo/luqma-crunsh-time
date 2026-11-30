@@ -72,13 +72,13 @@ export function AvtAndPriceAlertsPanel() {
     if (res.ok) {
       setLockMsg(
         isAr
-          ? `ØªÙ… Ø¥ØºÙ„Ø§Ù‚ ÙˆÙ‚ÙÙ„ Ø§Ù„ÙØªØ±Ø© Ø§Ù„Ù…Ø®Ø²Ù†ÙŠØ© Ù„Ø´Ù‡Ø± (${month}) Ø±Ø³Ù…ÙŠØ§Ù‹ ÙˆØªØ±Ø­ÙŠÙ„ Ø§Ù„Ø±ØµÙŠØ¯ Ø§Ù„Ø®ØªØ§Ù…ÙŠ ÙƒØ§ÙØªØªØ§Ø­ÙŠ Ù„Ù„Ø´Ù‡Ø± Ø§Ù„Ù‚Ø§Ø¯Ù….`
+          ? `تم إغلاق وقفل الفترة المخزنية لشهر (${month}) رسمياً وترحيل الرصيد الختامي كافتتاحي للشهر القادم.`
           : `Inventory period (${month}) is now officially CLOSED & LOCKED, and closing stock rolled over.`
       );
       loadData();
     } else {
       const err = await res.json().catch(() => ({}));
-      setLockMsg(isAr ? (err.errorAr || err.error || "ØªØ¹Ø°Ø± Ø¥ØºÙ„Ø§Ù‚ Ø§Ù„ÙØªØ±Ø©") : (err.errorEn || err.error || "Failed to close period"));
+      setLockMsg(isAr ? (err.errorAr || err.error || "تعذر إغلاق الفترة") : (err.errorEn || err.error || "Failed to close period"));
     }
   }
 
@@ -90,7 +90,7 @@ export function AvtAndPriceAlertsPanel() {
           <div className="font-bold text-sm text-red-800 flex items-center gap-2">
             <TrendingUp className="w-4 h-4 text-red-600" />
             {isAr
-              ? `ØªÙ†Ø¨ÙŠÙ‡Ø§Øª Ø§Ø±ØªÙØ§Ø¹ Ø£Ø³Ø¹Ø§Ø± Ø§Ù„Ù…ÙˆØ±Ø¯ÙŠÙ† (Vendor Price Creep â€” Ø£ÙƒØ«Ø± Ù…Ù† 5%): ${priceAlerts.length} ØµÙ†Ù`
+              ? `تنبيهات ارتفاع أسعار الموردين (Vendor Price Creep — أكثر من 5%): ${priceAlerts.length} صنف`
               : `Vendor Price Creep Alerts (>5% Increase): ${priceAlerts.length} item(s)`}
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-2 tabular-nums">
@@ -99,13 +99,13 @@ export function AvtAndPriceAlertsPanel() {
                 <div>
                   <div className="font-bold text-[#091E36]">{isAr ? al.nameAr : al.nameEn} ({al.sku})</div>
                   <div className="text-[11px] text-slate-600">
-                    {formatCurrency(al.previousCostBhd, currency)} â†’ <strong className="text-red-700">{formatCurrency(al.newCostBhd, currency)}</strong> / {al.unit}
+                    {formatCurrency(al.previousCostBhd, currency)} → <strong className="text-red-700">{formatCurrency(al.newCostBhd, currency)}</strong> / {al.unit}
                   </div>
                 </div>
                 <div className="text-left">
                   <span className="px-2 py-0.5 rounded-full bg-red-600 text-white font-bold">+{al.changePct}%</span>
                   <div className="text-[10px] text-red-700 font-bold mt-1">
-                    {isAr ? "Ø§Ù„Ø£Ø«Ø± Ø§Ù„Ø´Ù‡Ø±ÙŠ:" : "Monthly Impact:"} +{formatCurrency(al.estimatedMonthlyImpactBhd, currency)}
+                    {isAr ? "الأثر الشهري:" : "Monthly Impact:"} +{formatCurrency(al.estimatedMonthlyImpactBhd, currency)}
                   </div>
                 </div>
               </div>
@@ -121,12 +121,12 @@ export function AvtAndPriceAlertsPanel() {
             <h3 className="font-bold text-sm text-[#091E36] flex items-center gap-2">
               <AlertTriangle className="w-4 h-4 text-[#F59500]" />
               {isAr
-                ? `ØªÙ‚Ø±ÙŠØ± Ø£Ø¹Ù„Ù‰ 10 Ø£ØµÙ†Ø§Ù ÙØ±Ù‚Ø§Ù‹ (Ø§Ù„ÙØ¹Ù„ÙŠ Ù…Ù‚Ø§Ø¨Ù„ Ø§Ù„Ù†Ø¸Ø±ÙŠ AvT) â€” ${month}`
-                : `Top 10 Variance Items (Actual vs. Theoretical AvT) â€” ${month}`}
+                ? `تقرير أعلى 10 أصناف فرقاً (الفعلي مقابل النظري AvT) — ${month}`
+                : `Top 10 Variance Items (Actual vs. Theoretical AvT) — ${month}`}
             </h3>
             <p className="text-[11px] text-slate-500">
               {isAr
-                ? `Ø¥Ø¬Ù…Ø§Ù„ÙŠ ÙØ±ÙˆÙ‚Ø§Øª Ø§Ù„Ø£ØµÙ†Ø§Ù: ${formatCurrency(totalVarBhd, currency)} (Ù…Ø±ØªØ¨Ø© Ù…Ù† Ø§Ù„Ø£ÙƒØ¨Ø± Ø®Ø³Ø§Ø±Ø© Ø¥Ù„Ù‰ Ø§Ù„Ø£Ù‚Ù„)`
+                ? `إجمالي فروقات الأصناف: ${formatCurrency(totalVarBhd, currency)} (مرتبة من الأكبر خسارة إلى الأقل)`
                 : `Total Item Variance: ${formatCurrency(totalVarBhd, currency)} (Sorted by highest loss)`}
             </p>
           </div>
@@ -135,23 +135,23 @@ export function AvtAndPriceAlertsPanel() {
             <input type="month" value={month} onChange={(e) => setMonth(e.target.value)} className="border rounded-lg px-2.5 py-1.5 bg-slate-50 font-bold" />
             <button onClick={closeAndLockPeriod} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#091E36] text-white font-bold">
               <Lock className="w-3.5 h-3.5 text-[#F59500]" />
-              {isAr ? `Ø¥ØºÙ„Ø§Ù‚ ÙˆÙ‚ÙÙ„ Ø´Ù‡Ø± ${month}` : `Close & Lock ${month}`}
+              {isAr ? `إغلاق وقفل شهر ${month}` : `Close & Lock ${month}`}
             </button>
             <ReportExportBar
               compact
               onExportExcel={() => exportToExcel(`luqma-top-avt-${month}`, [{ sheetName: "Top Variance AvT", rows: avtItems as unknown as Record<string, string | number | boolean | null | undefined>[] }, { sheetName: "Price Creep Alerts", rows: priceAlerts as unknown as Record<string, string | number | boolean | null | undefined>[] }], isAr)}
               onExportPdf={() =>
                 exportToPdfReport({
-                  titleAr: `ØªÙ‚Ø±ÙŠØ± Ø£Ø¹Ù„Ù‰ 10 Ø£ØµÙ†Ø§Ù ÙØ±Ù‚Ø§Ù‹ (AvT) â€” ${month}`,
-                  titleEn: `Top 10 Variance Items (AvT) â€” ${month}`,
+                  titleAr: `تقرير أعلى 10 أصناف فرقاً (AvT) — ${month}`,
+                  titleEn: `Top 10 Variance Items (AvT) — ${month}`,
                   isAr, currency,
                   columns: [
                     { key: "sku", label: "SKU" },
-                    { key: isAr ? "nameAr" : "nameEn", label: isAr ? "Ø§Ù„ØµÙ†Ù" : "Item" },
-                    { key: "actualUsageQty", label: isAr ? "Ø§Ù„Ø§Ø³ØªÙ‡Ù„Ø§Ùƒ Ø§Ù„ÙØ¹Ù„ÙŠ" : "Actual Usage" },
-                    { key: "theoreticalUsageQty", label: isAr ? "Ø§Ù„Ø§Ø³ØªÙ‡Ù„Ø§Ùƒ Ø§Ù„Ù†Ø¸Ø±ÙŠ" : "Theoretical Usage" },
-                    { key: "varianceQty", label: isAr ? "Ø§Ù„ÙØ±Ù‚ (ÙƒÙ…ÙŠØ©)" : "Var Qty" },
-                    { key: "varianceValueBhd", label: isAr ? "Ù‚ÙŠÙ…Ø© Ø§Ù„ÙØ±Ù‚ (BHD)" : "Var Value (BHD)" },
+                    { key: isAr ? "nameAr" : "nameEn", label: isAr ? "الصنف" : "Item" },
+                    { key: "actualUsageQty", label: isAr ? "الاستهلاك الفعلي" : "Actual Usage" },
+                    { key: "theoreticalUsageQty", label: isAr ? "الاستهلاك النظري" : "Theoretical Usage" },
+                    { key: "varianceQty", label: isAr ? "الفرق (كمية)" : "Var Qty" },
+                    { key: "varianceValueBhd", label: isAr ? "قيمة الفرق (BHD)" : "Var Value (BHD)" },
                   ],
                   rows: avtItems as unknown as Record<string, string | number | boolean | null | undefined>[],
                 })
@@ -166,15 +166,15 @@ export function AvtAndPriceAlertsPanel() {
           <table className="w-full text-xs text-right tabular-nums">
             <thead className="bg-slate-50 border-b">
               <tr>
-                <th className="p-2">{isAr ? "Ø§Ù„ØµÙ†Ù" : "Raw Material"}</th>
-                <th className="p-2">{isAr ? "Ø§Ù„Ø§ÙØªØªØ§Ø­ÙŠ" : "Opening"}</th>
-                <th className="p-2">{isAr ? "Ø§Ù„Ù…Ø´ØªØ±ÙŠØ§Øª" : "Purchases"}</th>
-                <th className="p-2">{isAr ? "Ø§Ù„Ø®ØªØ§Ù…ÙŠ" : "Closing"}</th>
-                <th className="p-2">{isAr ? "Ø§Ù„Ø§Ø³ØªÙ‡Ù„Ø§Ùƒ Ø§Ù„ÙØ¹Ù„ÙŠ" : "Actual Usage"}</th>
-                <th className="p-2">{isAr ? "Ø§Ù„Ø§Ø³ØªÙ‡Ù„Ø§Ùƒ Ø§Ù„Ù†Ø¸Ø±ÙŠ" : "Theoretical"}</th>
-                <th className="p-2">{isAr ? "Ø§Ù„ÙØ±Ù‚ (ÙƒÙ…ÙŠØ©)" : "Var Qty"}</th>
-                <th className="p-2">{isAr ? "Ù‚ÙŠÙ…Ø© Ø§Ù„ÙØ±Ù‚" : "Var Value"}</th>
-                <th className="p-2">{isAr ? "Ø§Ù„Ø­Ø§Ù„Ø©" : "Status"}</th>
+                <th className="p-2">{isAr ? "الصنف" : "Raw Material"}</th>
+                <th className="p-2">{isAr ? "الافتتاحي" : "Opening"}</th>
+                <th className="p-2">{isAr ? "المشتريات" : "Purchases"}</th>
+                <th className="p-2">{isAr ? "الختامي" : "Closing"}</th>
+                <th className="p-2">{isAr ? "الاستهلاك الفعلي" : "Actual Usage"}</th>
+                <th className="p-2">{isAr ? "الاستهلاك النظري" : "Theoretical"}</th>
+                <th className="p-2">{isAr ? "الفرق (كمية)" : "Var Qty"}</th>
+                <th className="p-2">{isAr ? "قيمة الفرق" : "Var Value"}</th>
+                <th className="p-2">{isAr ? "الحالة" : "Status"}</th>
               </tr>
             </thead>
             <tbody className="divide-y">
@@ -202,4 +202,3 @@ export function AvtAndPriceAlertsPanel() {
     </div>
   );
 }
-
