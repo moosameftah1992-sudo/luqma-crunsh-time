@@ -10,7 +10,7 @@ import { ReportExportBar } from "@/components/ReportExportBar";
 import { exportToExcel, exportToPdfReport } from "@/lib/export-reports";
 import { useLocale } from "@/components/LocaleProvider";
 import { formatCurrency } from "@/lib/currency";
-import { AlertTriangle, TrendingUp, Package, DollarSign, Trash2, CheckSquare, Users, Lock, Plus, CheckCircle2, FileSpreadsheet, ClipboardList, Printer, Calendar, Calculator, Upload, Building2, Pencil, X } from "lucide-react";
+import { Trash2, Lock, Plus, CheckCircle2, FileSpreadsheet, ClipboardList, Printer, Calendar, Calculator, Upload, Building2, Pencil, X } from "lucide-react";
 
 const TABS = [
   { id: "purchasing", ar: "المشتريات وفواتير الموردين", en: "Purchasing & Supplier Invoices" },
@@ -28,6 +28,42 @@ const WEEK_DAYS = [
   { val: "Fri", ar: "الجمعة", en: "Friday" }, { val: "Sat", ar: "السبت", en: "Saturday" },
   { val: "Sun", ar: "الأحد", en: "Sunday" },
 ];
+
+const INITIAL_START_MONTH = "2026-11";
+
+const EMPTY_CHANNEL_FORM = (dateStr: string) => ({
+  businessDate: dateStr,
+  talabatBhd: "0", talabatGuests: "0",
+  keetaBhd: "0", keetaGuests: "0",
+  jahezBhd: "0", jahezGuests: "0",
+  ahlanBhd: "0", ahlanGuests: "0",
+  cardBhd: "0", cardGuests: "0",
+  cashBhd: "0", cashGuests: "0",
+});
+
+function getNextMonthStr(ym: string): string {
+  const m = /^(\d{4})-(\d{2})$/.exec(ym.trim());
+  if (!m) return INITIAL_START_MONTH;
+  let y = Number(m[1]);
+  let mo = Number(m[2]) + 1;
+  if (mo > 12) {
+    mo = 1;
+    y += 1;
+  }
+  return `${y}-${String(mo).padStart(2, "0")}`;
+}
+
+function getMonthBounds(ym: string): { start: string; end: string } {
+  const m = /^(\d{4})-(\d{2})$/.exec(ym.trim());
+  if (!m) return { start: `${INITIAL_START_MONTH}-01`, end: `${INITIAL_START_MONTH}-30` };
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  const lastDay = new Date(y, mo, 0).getDate();
+  return {
+    start: `${y}-${String(mo).padStart(2, "0")}-01`,
+    end: `${y}-${String(mo).padStart(2, "0")}-${String(lastDay).padStart(2, "0")}`,
+  };
+}
 
 interface PayrollEmployee {
   id: number; restaurantId?: number; fullNameAr: string; fullNameEn: string; jobTitle: string;
@@ -49,6 +85,25 @@ interface ReconReport {
   netReconciliationBhd: number;
 }
 
+interface DailySaleRecord {
+  id: number;
+  businessDate: string;
+  totalSalesBhd: string;
+  totalGuests: number;
+  talabatBhd: string;
+  talabatGuests: number;
+  keetaBhd: string;
+  keetaGuests: number;
+  jahezBhd: string;
+  jahezGuests: number;
+  ahlanBhd: string;
+  ahlanGuests: number;
+  cardBhd: string;
+  cardGuests: number;
+  cashBhd: string;
+  cashGuests: number;
+}
+
 export default function LuqmaOperationsPage() {
   const { isAr, currency } = useLocale();
   const [activeTab, setActiveTab] = useState("inventory");
@@ -59,55 +114,48 @@ export default function LuqmaOperationsPage() {
   const [wasteReason, setWasteReason] = useState("Overproduction");
   const [safeDrop, setSafeDrop] = useState("420");
   const [safePayout, setSafePayout] = useState("18.5");
-  const [canBranchEditDelete, setCanBranchEditDelete] = useState(false);
 
-  // Master Reconciliation Report (Counted Inventory + Purchases - Sales - Waste)
   const [recon, setRecon] = useState<ReconReport | null>(null);
 
-  // Purchasing Invoice Builder (with explicit Invoice Date + Unit)
   const [suppliersList, setSuppliersList] = useState<{ id: number; nameAr: string; nameEn: string }[]>([]);
   const [poItemsList, setPoItemsList] = useState<{ id: number; poId: number; productId: number; unit?: string; receivedQty: string; unitPriceBhd: string }[]>([]);
   const [newSupplierName, setNewSupplierName] = useState("");
   const [invSupplierId, setInvSupplierId] = useState("");
   const [invNumber, setInvNumber] = useState("");
-  const [invDate, setInvDate] = useState(new Date().toISOString().slice(0, 10));
+  const [invDate, setInvDate] = useState("2026-11-01");
   const [invTempC, setInvTempC] = useState("3.0");
   const [invNotes, setInvNotes] = useState("");
   const [invLines, setInvLines] = useState<{ productId: string; unit: string; qty: string; unitPriceBhd: string }[]>([
     { productId: "", unit: "KG", qty: "10", unitPriceBhd: "1.850" },
   ]);
 
-  // Itemized Dish Sales (Deducts Recipe Ingredients Automatically) + Manual Channel Sales
-  const [itemSalesDate, setItemSalesDate] = useState(new Date().toISOString().slice(0, 10));
+  const [itemSalesDate, setItemSalesDate] = useState("2026-11-01");
   const [itemSalesChannel, setItemSalesChannel] = useState("Dine-In");
   const [dishSoldQtys, setDishSoldQtys] = useState<Record<number, string>>({});
-  const [manualSalesList, setManualSalesList] = useState<{ id: number; businessDate: string; totalSalesBhd: string; totalGuests: number; talabatBhd: string; talabatGuests: number; keetaBhd: string; keetaGuests: number; jahezBhd: string; jahezGuests: number; ahlanBhd: string; ahlanGuests: number; cardBhd: string; cardGuests: number; cashBhd: string; cashGuests: number }[]>([]);
-  const [msForm, setMsForm] = useState({ businessDate: new Date().toISOString().slice(0, 10), talabatBhd: "0", talabatGuests: "0", keetaBhd: "0", keetaGuests: "0", jahezBhd: "0", jahezGuests: "0", ahlanBhd: "0", ahlanGuests: "0", cardBhd: "0", cardGuests: "0", cashBhd: "0", cashGuests: "0" });
+  const [manualSalesList, setManualSalesList] = useState<DailySaleRecord[]>([]);
+  const [msForm, setMsForm] = useState(EMPTY_CHANNEL_FORM("2026-11-01"));
+  const [editingSaleId, setEditingSaleId] = useState<number | null>(null);
 
-  // Sales History Range Filter (Daily / Weekly / Monthly / Custom Dates)
-  const todayIso = new Date().toISOString().slice(0, 10);
-  const weekAgoIso = new Date(Date.now() - 6 * 86400000).toISOString().slice(0, 10);
-  const monthStartIso = `${todayIso.slice(0, 7)}-01`;
+  const initialBounds = getMonthBounds(INITIAL_START_MONTH);
   const [salesRangeMode, setSalesRangeMode] = useState<"DAILY" | "WEEKLY" | "MONTHLY" | "CUSTOM">("MONTHLY");
-  const [salesFromDate, setSalesFromDate] = useState(monthStartIso);
-  const [salesToDate, setSalesToDate] = useState(todayIso);
+  const [salesFromDate, setSalesFromDate] = useState(initialBounds.start);
+  const [salesToDate, setSalesToDate] = useState(initialBounds.end);
 
-  // Completed Counts Filter
   const [completedCountTypeFilter, setCompletedCountTypeFilter] = useState<"ALL" | "MONTHLY" | "WEEKLY" | "DAILY">("ALL");
   const [completedCountSearch, setCompletedCountSearch] = useState("");
+  const [countCycleMonth, setCountCycleMonth] = useState(INITIAL_START_MONTH);
+  const [closedCountMonths, setClosedCountMonths] = useState<string[]>([]);
 
-  // Physical Count Sheet state
   const [countFreq, setCountFreq] = useState<"MONTHLY" | "WEEKLY" | "DAILY">("MONTHLY");
   const [weekStartDay, setWeekStartDay] = useState("Mon");
   const [weekEndDay, setWeekEndDay] = useState("Sun");
   const [sheetQuantities, setSheetQuantities] = useState<Record<number, string>>({});
 
-  // Payroll + Auto-Detected Month & Approval state
-  const [payrollMonth, setPayrollMonth] = useState(new Date().toISOString().slice(0, 7));
-  const [payrollApproved, setPayrollApproved] = useState(false);
+  const [payrollMonth, setPayrollMonth] = useState(INITIAL_START_MONTH);
+  const [closedPayrollMonths, setClosedPayrollMonths] = useState<string[]>([]);
   const [payrollEmployees, setPayrollEmployees] = useState<PayrollEmployee[]>([]);
   const [empForm, setEmpForm] = useState({ fullNameAr: "", fullNameEn: "", jobTitle: "Chef / طباخ", basicSalaryBhd: "250.000", allowancesBhd: "30.000", overtimeHours: "0", bonusesBhd: "0.000", advancesBhd: "0.000", sioDeductionBhd: "0.000", payrollStartDay: "1", payrollEndDay: "30" });
-  const [absenceForm, setAbsenceForm] = useState({ employeeId: "", absenceDate: new Date().toISOString().slice(0, 10), daysCount: "1", reason: "Absence" });
+  const [absenceForm, setAbsenceForm] = useState({ employeeId: "", absenceDate: "2026-11-01", daysCount: "1", reason: "Absence" });
   const [editingEmp, setEditingEmp] = useState<{
     id: number;
     fullNameAr: string;
@@ -123,7 +171,6 @@ export default function LuqmaOperationsPage() {
     payrollEndDay: string;
   } | null>(null);
 
-  // Restaurant Branding (Logo from Gallery/Studio + Commercial Registration)
   const [isSuperAdminUser, setIsSuperAdminUser] = useState(false);
   const [restaurantsList, setRestaurantsList] = useState<{ id: number; code?: string; nameAr: string; nameEn: string; crNumber?: string; logoUrl?: string | null }[]>([]);
   const [selectedRestaurantId, setSelectedRestaurantId] = useState<number | null>(null);
@@ -140,11 +187,11 @@ export default function LuqmaOperationsPage() {
     recipes: { id: number; code: string; nameAr: string; nameEn: string; isSubRecipe: boolean; portionCostBhd: string; sellingPriceBhd: string }[];
   }>({ purchaseOrders: [], counts: [], waste: [], safeLogs: [], products: [], recipes: [] });
 
-  async function refreshLive(overrideRestId?: number | null) {
+  async function refreshLive(overrideRestId?: number | null, overridePayrollMonth?: string) {
+    const activePayMonth = overridePayrollMonth || payrollMonth;
     const me = await fetch("/api/auth/me").then((r) => (r.ok ? r.json() : null)).catch(() => null);
     const superFlag = Boolean(me?.user && (me.user.role === "SUPER_ADMIN" || me.user.isProtectedSuperAdmin));
     if (me?.user) {
-      setCanBranchEditDelete(me.user.role === "BRANCH_MANAGER" || me.user.isProtectedSuperAdmin);
       setIsSuperAdminUser(superFlag);
     }
     const ov = await fetch("/api/operations/overview").then((r) => (r.ok ? r.json() : null)).catch(() => null);
@@ -159,7 +206,8 @@ export default function LuqmaOperationsPage() {
         setSelectedRestaurantId(targetRestId);
       }
     }
-    const payrollUrl = targetRestId ? `/api/labor/payroll?restaurantId=${targetRestId}` : "/api/labor/payroll";
+    const restParam = targetRestId ? `restaurantId=${targetRestId}&` : "";
+    const payrollUrl = `/api/labor/payroll?${restParam}month=${encodeURIComponent(activePayMonth)}`;
     const [pay, purch, ms, rec] = await Promise.all([
       fetch(payrollUrl).then((r) => (r.ok ? r.json() : null)).catch(() => null),
       fetch("/api/inventory/purchasing").then((r) => (r.ok ? r.json() : null)).catch(() => null),
@@ -169,8 +217,12 @@ export default function LuqmaOperationsPage() {
     if (ov?.products) setDbData(ov);
     if (pay?.employees) {
       setPayrollEmployees(pay.employees);
-      if (pay.currentMonth) setPayrollMonth(pay.currentMonth);
-      setPayrollApproved(Boolean(pay.currentMonthApproved));
+    }
+    if (Array.isArray(pay?.approvals)) {
+      const approvedMonths = pay.approvals.map((a: { payrollMonth?: string }) => a.payrollMonth).filter(Boolean) as string[];
+      if (approvedMonths.length > 0) {
+        setClosedPayrollMonths((prev) => Array.from(new Set([...prev, ...approvedMonths])));
+      }
     }
     if (purch?.suppliers) setSuppliersList(purch.suppliers);
     if (purch?.items) setPoItemsList(purch.items);
@@ -180,25 +232,70 @@ export default function LuqmaOperationsPage() {
 
   useEffect(() => { refreshLive(); }, []);
 
+  function handlePayrollMonthChange(nextMonth: string) {
+    if (!nextMonth) return;
+    if (nextMonth > payrollMonth && !closedPayrollMonths.includes(payrollMonth)) {
+      setPostUpMessage(
+        isAr
+          ? `لا يمكن الانتقال إلى شهر (${nextMonth}) قبل إغلاق واعتماد ملف رواتب شهر (${payrollMonth}).`
+          : `Cannot move to (${nextMonth}) before closing and approving payroll for (${payrollMonth}).`
+      );
+      return;
+    }
+    setPayrollMonth(nextMonth);
+    refreshLive(activeRestaurant?.id, nextMonth);
+  }
+
+  function handleCountCycleMonthChange(nextMonth: string) {
+    if (!nextMonth) return;
+    if (nextMonth > countCycleMonth && !closedCountMonths.includes(countCycleMonth)) {
+      setPostUpMessage(
+        isAr
+          ? `لا يمكن الانتقال إلى شهر جرد (${nextMonth}) قبل إغلاق واعتماد جرد شهر (${countCycleMonth}).`
+          : `Cannot move count cycle to (${nextMonth}) before closing and approving count for (${countCycleMonth}).`
+      );
+      return;
+    }
+    setCountCycleMonth(nextMonth);
+  }
+
+  async function closeAndApproveCountMonth() {
+    const closedM = countCycleMonth;
+    const nextM = getNextMonthStr(closedM);
+    await fetch("/api/operations/actions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "CLOSE_COUNT_MONTH", restaurantId: activeRestaurant?.id, countMonth: closedM }),
+    }).catch(() => null);
+    setClosedCountMonths((prev) => (prev.includes(closedM) ? prev : [...prev, closedM]));
+    setCountCycleMonth(nextM);
+    setPostUpMessage(
+      isAr
+        ? `تم إغلاق واعتماد جرد شهر (${closedM}) والانتقال إلى شهر (${nextM}).`
+        : `Closed & approved inventory count for (${closedM}) and moved to (${nextM}).`
+    );
+  }
+
   function applySalesPreset(mode: "DAILY" | "WEEKLY" | "MONTHLY" | "CUSTOM") {
     setSalesRangeMode(mode);
-    const refDate = msForm.businessDate || todayIso;
+    const refDate = msForm.businessDate || `${payrollMonth}-01`;
     if (mode === "DAILY") {
       setSalesFromDate(refDate);
       setSalesToDate(refDate);
     } else if (mode === "WEEKLY") {
       const baseMs = new Date(`${refDate}T00:00:00`).getTime();
-      const fromStr = Number.isNaN(baseMs) ? weekAgoIso : new Date(baseMs - 6 * 86400000).toISOString().slice(0, 10);
+      const fromStr = Number.isNaN(baseMs) ? `${refDate.slice(0, 7)}-01` : new Date(baseMs - 6 * 86400000).toISOString().slice(0, 10);
       setSalesFromDate(fromStr);
       setSalesToDate(refDate);
     } else if (mode === "MONTHLY") {
-      setSalesFromDate(`${refDate.slice(0, 7)}-01`);
-      setSalesToDate(refDate > `${refDate.slice(0, 7)}-01` ? refDate : todayIso);
+      const bounds = getMonthBounds(refDate.slice(0, 7));
+      setSalesFromDate(bounds.start);
+      setSalesToDate(bounds.end);
     }
   }
 
-  const effectiveFromDate = salesRangeMode === "DAILY" ? (msForm.businessDate || todayIso) : salesFromDate;
-  const effectiveToDate = salesRangeMode === "DAILY" ? (msForm.businessDate || todayIso) : salesToDate;
+  const effectiveFromDate = salesRangeMode === "DAILY" ? msForm.businessDate : salesFromDate;
+  const effectiveToDate = salesRangeMode === "DAILY" ? msForm.businessDate : salesToDate;
 
   const filteredSales = manualSalesList.filter((s) => {
     const d = (s.businessDate || "").slice(0, 10);
@@ -212,14 +309,8 @@ export default function LuqmaOperationsPage() {
     (acc, s) => ({
       totalSales: acc.totalSales + Number(s.totalSalesBhd || 0),
       totalGuests: acc.totalGuests + Number(s.totalGuests || 0),
-      talabat: acc.talabat + Number(s.talabatBhd || 0),
-      keeta: acc.keeta + Number(s.keetaBhd || 0),
-      jahez: acc.jahez + Number(s.jahezBhd || 0),
-      ahlan: acc.ahlan + Number(s.ahlanBhd || 0),
-      card: acc.card + Number(s.cardBhd || 0),
-      cash: acc.cash + Number(s.cashBhd || 0),
     }),
-    { totalSales: 0, totalGuests: 0, talabat: 0, keeta: 0, jahez: 0, ahlan: 0, card: 0, cash: 0 }
+    { totalSales: 0, totalGuests: 0 }
   );
 
   const filteredCompletedCounts = dbData.counts.filter((c) => {
@@ -267,6 +358,15 @@ export default function LuqmaOperationsPage() {
   }
 
   async function submitItemizedDishSales() {
+    const duplicateExists = manualSalesList.some((s) => (s.businessDate || "").slice(0, 10) === itemSalesDate);
+    if (duplicateExists) {
+      setPostUpMessage(
+        isAr
+          ? `مبيعات تاريخ (${itemSalesDate}) مسجلة مسبقاً! لا يمكن إدخال نفس التاريخ مرتين؛ يمكنك تعديل أو حذف السجل الموجود.`
+          : `Sales for (${itemSalesDate}) are already recorded! Duplicate dates are blocked; edit or delete the existing record.`
+      );
+      return;
+    }
     const items = Object.entries(dishSoldQtys)
       .filter(([, q]) => Number(q) > 0)
       .map(([recipeId, q]) => ({ recipeId: Number(recipeId), quantitySold: Number(q) }));
@@ -283,13 +383,114 @@ export default function LuqmaOperationsPage() {
     }
   }
 
+  async function handleSaveChannelSales(e: React.FormEvent) {
+    e.preventDefault();
+    const targetDate = (msForm.businessDate || "").slice(0, 10);
+    if (!targetDate) return;
+
+    if (!editingSaleId) {
+      const exists = manualSalesList.some((s) => (s.businessDate || "").slice(0, 10) === targetDate);
+      if (exists) {
+        setPostUpMessage(
+          isAr
+            ? `مبيعات تاريخ (${targetDate}) مسجلة مسبقاً! لا يمكن إدخال نفس التاريخ مرتين. استخدم زر "تعديل" بجانب السجل إذا أردت تعديله.`
+            : `Sales for (${targetDate}) already exist! Entering the same date twice is not allowed. Use Edit on the row instead.`
+        );
+        return;
+      }
+    }
+
+    if (editingSaleId) {
+      const patchRes = await fetch("/api/sales/manual", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: editingSaleId, restaurantId: activeRestaurant?.id, ...msForm }),
+      }).catch(() => null);
+      if (!patchRes || !patchRes.ok) {
+        await fetch(`/api/sales/manual?id=${editingSaleId}`, { method: "DELETE" }).catch(() => null);
+        await fetch("/api/sales/manual", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ restaurantId: activeRestaurant?.id, ...msForm }),
+        });
+      }
+      setEditingSaleId(null);
+      setMsForm(EMPTY_CHANNEL_FORM(targetDate));
+      setPostUpMessage(isAr ? `تم تعديل وحفظ مبيعات تاريخ (${targetDate}) وتصفير خانات الإدخال.` : `Updated sales for (${targetDate}) and reset inputs.`);
+      refreshLive();
+      return;
+    }
+
+    const res = await fetch("/api/sales/manual", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ restaurantId: activeRestaurant?.id, ...msForm }),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      setPostUpMessage(
+        isAr
+          ? (err.errorAr || err.error || `تعذر حفظ مبيعات تاريخ (${targetDate})، تأكد من عدم تكرار التاريخ.`)
+          : (err.errorEn || err.error || `Failed to save sales for (${targetDate}).`)
+      );
+      return;
+    }
+
+    setMsForm(EMPTY_CHANNEL_FORM(targetDate));
+    setPostUpMessage(isAr ? `تم حفظ مبيعات تاريخ (${targetDate}) وتصفير خانات الإدخال.` : `Saved sales for (${targetDate}) and reset input fields.`);
+    refreshLive();
+  }
+
+  function startEditSaleRow(sale: DailySaleRecord) {
+    setEditingSaleId(sale.id);
+    setMsForm({
+      businessDate: (sale.businessDate || "").slice(0, 10),
+      talabatBhd: String(sale.talabatBhd ?? "0"),
+      talabatGuests: String(sale.talabatGuests ?? "0"),
+      keetaBhd: String(sale.keetaBhd ?? "0"),
+      keetaGuests: String(sale.keetaGuests ?? "0"),
+      jahezBhd: String(sale.jahezBhd ?? "0"),
+      jahezGuests: String(sale.jahezGuests ?? "0"),
+      ahlanBhd: String(sale.ahlanBhd ?? "0"),
+      ahlanGuests: String(sale.ahlanGuests ?? "0"),
+      cardBhd: String(sale.cardBhd ?? "0"),
+      cardGuests: String(sale.cardGuests ?? "0"),
+      cashBhd: String(sale.cashBhd ?? "0"),
+      cashGuests: String(sale.cashGuests ?? "0"),
+    });
+    setPostUpMessage(
+      isAr
+        ? `جاري تعديل مبيعات تاريخ (${(sale.businessDate || "").slice(0, 10)})...`
+        : `Editing sales for (${(sale.businessDate || "").slice(0, 10)})...`
+    );
+  }
+
+  async function deleteSaleRow(sale: DailySaleRecord) {
+    const dStr = (sale.businessDate || "").slice(0, 10);
+    const confirmed = window.confirm(
+      isAr
+        ? `هل أنت متأكد من حذف سجل مبيعات تاريخ (${dStr})؟`
+        : `Are you sure you want to delete sales record for (${dStr})?`
+    );
+    if (!confirmed) return;
+    const res = await fetch(`/api/sales/manual?id=${sale.id}`, { method: "DELETE" });
+    if (res.ok) {
+      if (editingSaleId === sale.id) {
+        setEditingSaleId(null);
+        setMsForm(EMPTY_CHANNEL_FORM(dStr));
+      }
+      setPostUpMessage(isAr ? `تم حذف سجل مبيعات تاريخ (${dStr}).` : `Deleted sales record for (${dStr}).`);
+      refreshLive();
+    }
+  }
+
   async function submitFullCountSheet() {
     const entries = dbData.products.filter((p) => sheetQuantities[p.id] !== undefined && sheetQuantities[p.id] !== "").map((p) => ({ productId: p.id, physicalQty: Number(sheetQuantities[p.id]), unitCostBhd: Number(p.unitCostBhd) }));
     if (entries.length === 0) return;
-    const periodLabel = countFreq === "MONTHLY" ? `${recon?.currentMonth || "Month"}` : countFreq === "WEEKLY" ? `${weekStartDay}-${weekEndDay}` : new Date().toISOString().slice(0, 10);
-    await fetch("/api/operations/actions", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "SUBMIT_BATCH_COUNT", countType: countFreq, periodLabel, entries }) });
+    const periodLabel = countFreq === "MONTHLY" ? countCycleMonth : countFreq === "WEEKLY" ? `${weekStartDay}-${weekEndDay}` : new Date().toISOString().slice(0, 10);
+    await fetch("/api/operations/actions", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "SUBMIT_BATCH_COUNT", restaurantId: activeRestaurant?.id, countType: countFreq, periodLabel, entries }) });
     setSheetQuantities({});
-    setPostUpMessage(isAr ? `تم حفظ كشف الجرد الفعلي (${countFreq}) وتحديث التقرير الشامل.` : `Saved ${countFreq} physical count sheet & updated Master Report.`);
+    setPostUpMessage(isAr ? `تم حفظ كشف الجرد الفعلي (${countFreq} — ${periodLabel}) وتحديث التقرير الشامل.` : `Saved ${countFreq} physical count sheet (${periodLabel}) & updated Master Report.`);
     refreshLive();
   }
 
@@ -299,12 +500,12 @@ export default function LuqmaOperationsPage() {
     const res = await fetch("/api/labor/payroll", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...editingEmp, restaurantId: activeRestaurant?.id }),
+      body: JSON.stringify({ ...editingEmp, payrollMonth, restaurantId: activeRestaurant?.id }),
     });
     if (res.ok) {
       setEditingEmp(null);
-      setPostUpMessage(isAr ? "تم تعديل بيانات وراتب الموظف بنجاح." : "Employee salary & details updated successfully.");
-      refreshLive(activeRestaurant?.id);
+      setPostUpMessage(isAr ? `تم تعديل بيانات وراتب الموظف لشهر (${payrollMonth}) بنجاح.` : `Employee salary & details updated for (${payrollMonth}).`);
+      refreshLive(activeRestaurant?.id, payrollMonth);
     }
   }
 
@@ -321,7 +522,7 @@ export default function LuqmaOperationsPage() {
     );
     if (res.ok) {
       setPostUpMessage(isAr ? `تم حذف الموظف (${empName}) من كشف الرواتب.` : `Deleted employee (${empName}) from payroll.`);
-      refreshLive(activeRestaurant?.id);
+      refreshLive(activeRestaurant?.id, payrollMonth);
     }
   }
 
@@ -329,20 +530,35 @@ export default function LuqmaOperationsPage() {
     const totalBasic = payrollEmployees.reduce((s, e) => s + Number(e.basicSalaryBhd), 0);
     const totalDed = payrollEmployees.reduce((s, e) => s + e.totalDeductionsBhd, 0);
     const totalNet = payrollEmployees.reduce((s, e) => s + e.netPayableBhd, 0);
+    const closedMonthNow = payrollMonth;
+    const nextMonthNow = getNextMonthStr(closedMonthNow);
     const res = await fetch("/api/labor/payroll", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "APPROVE_PAYROLL", restaurantId: activeRestaurant?.id, payrollMonth, employeeCount: payrollEmployees.length, totalBasicBhd: totalBasic, totalDeductionsBhd: totalDed, totalNetPayableBhd: totalNet }),
+      body: JSON.stringify({ action: "APPROVE_PAYROLL", restaurantId: activeRestaurant?.id, payrollMonth: closedMonthNow, employeeCount: payrollEmployees.length, totalBasicBhd: totalBasic, totalDeductionsBhd: totalDed, totalNetPayableBhd: totalNet }),
     });
     if (res.ok) {
-      setPostUpMessage(isAr ? `تم اعتماد ملف الرواتب الشهري لشهر (${payrollMonth}) بنجاح.` : `Monthly payroll for (${payrollMonth}) approved.`);
-      refreshLive();
+      setClosedPayrollMonths((prev) => (prev.includes(closedMonthNow) ? prev : [...prev, closedMonthNow]));
+      setPayrollMonth(nextMonthNow);
+      setPostUpMessage(
+        isAr
+          ? `تم إغلاق واعتماد ملف الرواتب لشهر (${closedMonthNow}) والانتقال تلقائياً إلى شهر (${nextMonthNow}).`
+          : `Closed & approved payroll for (${closedMonthNow}) and moved to (${nextMonthNow}).`
+      );
+      refreshLive(activeRestaurant?.id, nextMonthNow);
+    } else {
+      const err = await res.json().catch(() => ({}));
+      setPostUpMessage(
+        isAr
+          ? (err.errorAr || err.error || "تعذر إغلاق واعتماد الشهر الحالي.")
+          : (err.errorEn || err.error || "Failed to close and approve payroll month.")
+      );
     }
   }
 
   function printCountSheetPdf() {
     exportToPdfReport({
-      titleAr: `كشف الجرد الفعلي للمخزون — ${recon?.currentMonth || ""}`,
-      titleEn: `Physical Inventory Count Sheet — ${recon?.currentMonth || ""}`,
+      titleAr: `كشف الجرد الفعلي للمخزون — ${countCycleMonth}`,
+      titleEn: `Physical Inventory Count Sheet — ${countCycleMonth}`,
       isAr, currency,
       columns: [
         { key: "sku", label: "SKU" },
@@ -372,8 +588,8 @@ export default function LuqmaOperationsPage() {
   function exportMasterReconciliationPdf() {
     if (!recon) return;
     exportToPdfReport({
-      titleAr: `التقرير المالي الشامل للمخزون والتشغيل — ${recon.currentMonth}`,
-      titleEn: `Master Inventory & Operations Reconciliation Report — ${recon.currentMonth}`,
+      titleAr: `التقرير المالي الشامل للمخزون والتشغيل — ${countCycleMonth}`,
+      titleEn: `Master Inventory & Operations Reconciliation Report — ${countCycleMonth}`,
       subtitle: isAr ? "المعادلة: قيمة المواد المجرودة + المشتريات - المبيعات - الهدر" : "Formula: Counted Inventory + Purchases - Sales - Waste",
       isAr, currency,
       columns: [
@@ -645,23 +861,20 @@ export default function LuqmaOperationsPage() {
 
   return (
     <AppShell>
-      {/* Auto-Detected Month & Daily Month-End Inventory Alert Banner */}
       {recon && (
         <div className={`mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 text-xs font-bold ${recon.shouldShowMonthEndAlert ? "bg-red-50 border-red-300 text-red-800" : "bg-sky-50 border-sky-200 text-sky-900"}`}>
           <div className="flex items-center gap-2">
             <Calendar className="w-4 h-4 shrink-0" />
             <span>
               {isAr
-                ? `التاريخ الحالي: ${recon.todayDate} · الشهر النشط تلقائياً: ${recon.currentMonth} · المتبقي على نهاية الشهر: ${recon.daysRemainingInMonth} يوم`
-                : `Today: ${recon.todayDate} · Active Month: ${recon.currentMonth} · Days Left in Month: ${recon.daysRemainingInMonth}`}
-              {recon.shouldShowMonthEndAlert && (isAr ? " — تنبيه يومي: يرجى إتمام الجرد الشهري الإجباري وإغلاق الفترة واعتماد الرواتب!" : " — Daily Alert: Complete mandatory monthly inventory count & approve payroll!")}
+                ? `التاريخ الحالي: ${recon.todayDate} · شهر الرواتب النشط: ${payrollMonth} · شهر الجرد النشط: ${countCycleMonth}`
+                : `Today: ${recon.todayDate} · Active Payroll Month: ${payrollMonth} · Active Count Month: ${countCycleMonth}`}
             </span>
           </div>
           <Link href="/pos" className="px-3 py-1 rounded-lg bg-[#091E36] text-white">{isAr ? "مركز نقاط البيع" : "POS Hub"}</Link>
         </div>
       )}
 
-      {/* Restaurant Identity & Studio Logo Upload Banner */}
       {activeRestaurant && (
         <div className="mb-4 p-3.5 rounded-xl border border-slate-200 bg-white flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
@@ -765,7 +978,6 @@ export default function LuqmaOperationsPage() {
         </div>
       )}
 
-      {/* Top KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-3 mb-5 tabular-nums">
         <div className="bg-white rounded-xl border p-4"><div className="text-xs text-slate-500">{isAr ? "قيمة المجرود بالمخازن" : "Counted Stock Value"}</div><div className="text-lg font-bold text-[#091E36] mt-1">{formatCurrency(recon?.countedInventoryValueBhd || 0, currency)}</div></div>
         <div className="bg-white rounded-xl border p-4"><div className="text-xs text-slate-500">{isAr ? "إجمالي المشتريات" : "Total Purchases"}</div><div className="text-lg font-bold text-[#0284C7] mt-1">{formatCurrency(recon?.totalPurchasesBhd || 0, currency)}</div></div>
@@ -786,7 +998,6 @@ export default function LuqmaOperationsPage() {
         </div>
 
         <div className="p-5">
-          {/* TAB 1: PURCHASING INVOICES (WITH EXPLICIT INVOICE DATE + LABELED INPUTS) */}
           {activeTab === "purchasing" && (
             <div className="space-y-6 text-xs">
               <div className="flex flex-wrap justify-between items-end gap-3">
@@ -827,7 +1038,6 @@ export default function LuqmaOperationsPage() {
                   </div>
                 </div>
 
-                {/* Labeled Line Items Header */}
                 <div className="space-y-2">
                   <div className="hidden md:grid grid-cols-6 gap-2 text-[11px] font-bold text-slate-500 px-1">
                     <span className="col-span-2">{isAr ? "المادة الخام / الصنف" : "Raw Material"}</span>
@@ -894,16 +1104,14 @@ export default function LuqmaOperationsPage() {
             </div>
           )}
 
-          {/* TAB 2: PRE-POPULATED PHYSICAL COUNT SHEET + COMPLETED COUNTS + MASTER RECONCILIATION REPORT */}
           {activeTab === "inventory" && (
             <div className="space-y-6 text-xs">
-              {/* Master Formula Reconciliation Box */}
               {recon && (
                 <div className="p-4 rounded-xl border-2 border-[#091E36] bg-slate-50 space-y-3">
                   <div className="flex flex-wrap justify-between items-center gap-2">
                     <h2 className="font-bold text-sm text-[#091E36] flex items-center gap-2">
                       <Calculator className="w-4 h-4 text-[#F59500]" />
-                      {isAr ? `التقرير الشامل للمخزون (${recon.currentMonth}): المجرود + المشتريات - المبيعات - الهدر` : `Master Reconciliation (${recon.currentMonth}): Inventory + Purchases - Sales - Waste`}
+                      {isAr ? `التقرير الشامل للمخزون (${countCycleMonth}): المجرود + المشتريات - المبيعات - الهدر` : `Master Reconciliation (${countCycleMonth}): Inventory + Purchases - Sales - Waste`}
                     </h2>
                     <ReportExportBar compact onExportExcel={exportMasterReconciliationExcel} onExportPdf={exportMasterReconciliationPdf} />
                   </div>
@@ -919,7 +1127,6 @@ export default function LuqmaOperationsPage() {
 
               <AvtAndPriceAlertsPanel />
 
-              {/* Completed Counts Archive / Browser */}
               <div className="p-4 rounded-xl border border-slate-200 bg-white space-y-3">
                 <div className="flex flex-wrap justify-between items-center gap-2">
                   <div>
@@ -995,16 +1202,27 @@ export default function LuqmaOperationsPage() {
 
               <div className="flex flex-wrap justify-between items-center gap-3 pt-2 border-t">
                 <h2 className="font-bold text-sm text-[#091E36] flex items-center gap-2"><ClipboardList className="w-4 h-4 text-[#009B4D]" /> {isAr ? "كشف الجرد الفعلي للأصناف" : "Physical Inventory Count Sheet"}</h2>
-                <div className="flex flex-wrap gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <button onClick={printCountSheetPdf} className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#091E36] text-white font-bold"><Printer className="w-3.5 h-3.5 text-[#F59500]" /> {isAr ? "طباعة كشف الجرد" : "Print Sheet"}</button>
                   <button onClick={() => setBlindCount(!blindCount)} className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border font-semibold"><Lock className="w-3.5 h-3.5 text-[#F59500]" /> {blindCount ? (isAr ? "الجرد الأعمى: مفعل" : "Blind Count: ON") : (isAr ? "الجرد الأعمى: معطل" : "Blind Count: OFF")}</button>
+                  <button type="button" onClick={closeAndApproveCountMonth} className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#009B4D] text-white font-bold">
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    {isAr ? `إغلاق واعتماد جرد (${countCycleMonth})` : `Close & Approve Count (${countCycleMonth})`}
+                  </button>
                 </div>
               </div>
 
               <div className="p-3 rounded-xl border bg-slate-50 flex flex-wrap items-center gap-3">
+                <label className="font-bold">{isAr ? "شهر الجرد :" : "Count Month:"}</label>
+                <input
+                  type="month"
+                  value={countCycleMonth}
+                  onChange={(e) => handleCountCycleMonthChange(e.target.value)}
+                  className="border rounded-lg px-3 py-1.5 bg-white font-bold"
+                />
                 <label className="font-bold">{isAr ? "نوع الجرد:" : "Count Type:"}</label>
                 <select value={countFreq} onChange={(e) => setCountFreq(e.target.value as "MONTHLY" | "WEEKLY" | "DAILY")} className="border rounded-lg px-3 py-1.5 bg-white font-bold">
-                  <option value="MONTHLY">{isAr ? "جرد شهري (إجباري — من 1 إلى آخر الشهر)" : "Monthly Count (Mandatory — Day 1 to End of Month)"}</option>
+                  <option value="MONTHLY">{isAr ? "جرد شهري (إجباري)" : "Monthly Count (Mandatory)"}</option>
                   <option value="WEEKLY">{isAr ? "جرد أسبوعي (اختياري)" : "Weekly Count (Optional)"}</option>
                   <option value="DAILY">{isAr ? "جرد يومي (اختياري)" : "Daily Count (Optional)"}</option>
                 </select>
@@ -1041,7 +1259,6 @@ export default function LuqmaOperationsPage() {
                 <button onClick={submitFullCountSheet} className="px-5 py-2.5 rounded-lg bg-[#009B4D] text-white font-bold">{isAr ? "حفظ كشف الجرد الفعلي" : "Save Physical Count Sheet"}</button>
               </div>
 
-              {/* Labeled Daily Waste Logger */}
               <div className="border-t pt-4">
                 <h3 className="font-bold text-[#091E36] mb-2">{isAr ? "تسجيل الهدر اليومي" : "Daily Waste Log"}</h3>
                 <div className="grid grid-cols-1 md:grid-cols-4 gap-2 items-end">
@@ -1065,16 +1282,14 @@ export default function LuqmaOperationsPage() {
                       <option value="Expired">{isAr ? "منتهي الصلاحية" : "Expired"}</option>
                     </select>
                   </div>
-                  <button onClick={async () => { const prod = dbData.products.find((p) => String(p.id) === wasteProductId) || dbData.products[0]; const q = Number(wasteQty) || 0; if (!prod || q <= 0) return; await fetch("/api/operations/actions", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "LOG_WASTE", productId: prod.id, quantity: q, reasonCode: wasteReason, costImpactBhd: q * Number(prod.unitCostBhd) }) }); refreshLive(); }} className="h-[34px] rounded-lg bg-red-600 text-white font-bold">{isAr ? "تسجيل الهدر" : "Log Waste"}</button>
+                  <button onClick={async () => { const prod = dbData.products.find((p) => String(p.id) === wasteProductId) || dbData.products[0]; const q = Number(wasteQty) || 0; if (!prod || q <= 0) return; await fetch("/api/operations/actions", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "LOG_WASTE", restaurantId: activeRestaurant?.id, productId: prod.id, quantity: q, reasonCode: wasteReason, costImpactBhd: q * Number(prod.unitCostBhd) }) }); refreshLive(); }} className="h-[34px] rounded-lg bg-red-600 text-white font-bold">{isAr ? "تسجيل الهدر" : "Log Waste"}</button>
                 </div>
               </div>
             </div>
           )}
 
-          {/* TAB 3: ITEMIZED DISH SALES (AUTO-DEDUCTS INVENTORY) + MANUAL DAILY CHANNEL SALES + SALES PERIOD BROWSER + AI FORECAST */}
           {activeTab === "sales" && (
             <div className="space-y-6 text-xs">
-              {/* Sales History Browser (Daily / Weekly / Monthly / Custom Dates) */}
               <div className="p-4 rounded-xl border border-slate-200 bg-white space-y-3">
                 <div className="flex flex-wrap justify-between items-center gap-2">
                   <div>
@@ -1153,19 +1368,20 @@ export default function LuqmaOperationsPage() {
                         <th className="p-2">Ahlan</th>
                         <th className="p-2">Card</th>
                         <th className="p-2">Cash</th>
+                        <th className="p-2">{isAr ? "تحكم" : "Actions"}</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y">
                       {filteredSales.length === 0 ? (
                         <tr>
-                          <td colSpan={9} className="p-4 text-center text-slate-400">
+                          <td colSpan={10} className="p-4 text-center text-slate-400">
                             {isAr ? "لا توجد سجلات مبيعات ضمن الفترة المحددة." : "No sales records found in the selected range."}
                           </td>
                         </tr>
                       ) : (
                         filteredSales.map((s) => (
                           <tr key={s.id}>
-                            <td className="p-2 font-bold">{s.businessDate}</td>
+                            <td className="p-2 font-bold">{(s.businessDate || "").slice(0, 10)}</td>
                             <td className="p-2 font-bold text-[#009B4D]">{formatCurrency(s.totalSalesBhd, currency)}</td>
                             <td className="p-2">{s.totalGuests}</td>
                             <td className="p-2">{formatCurrency(s.talabatBhd, currency)}</td>
@@ -1174,6 +1390,22 @@ export default function LuqmaOperationsPage() {
                             <td className="p-2">{formatCurrency(s.ahlanBhd, currency)}</td>
                             <td className="p-2">{formatCurrency(s.cardBhd, currency)}</td>
                             <td className="p-2">{formatCurrency(s.cashBhd, currency)}</td>
+                            <td className="p-2 flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => startEditSaleRow(s)}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded bg-amber-100 text-amber-900 font-bold hover:bg-amber-200"
+                              >
+                                <Pencil className="w-3 h-3" /> {isAr ? "تعديل" : "Edit"}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => deleteSaleRow(s)}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded bg-red-100 text-red-700 font-bold hover:bg-red-200"
+                              >
+                                <Trash2 className="w-3 h-3" /> {isAr ? "حذف" : "Delete"}
+                              </button>
+                            </td>
                           </tr>
                         ))
                       )}
@@ -1182,7 +1414,6 @@ export default function LuqmaOperationsPage() {
                 </div>
               </div>
 
-              {/* Itemized Dish Sales (صنف صنف) */}
               <div className="p-4 rounded-xl border-2 border-emerald-200 bg-emerald-50/30 space-y-3">
                 <div className="flex flex-wrap justify-between items-end gap-3">
                   <div>
@@ -1225,13 +1456,30 @@ export default function LuqmaOperationsPage() {
                 </div>
               </div>
 
-              {/* Manual Daily Sales by Channel */}
-              <form onSubmit={async (e) => { e.preventDefault(); await fetch("/api/sales/manual", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(msForm) }); setPostUpMessage(isAr ? "تم حفظ المبيعات اليومية بالقنوات." : "Daily channel sales saved."); refreshLive(); }} className="p-4 rounded-xl border bg-slate-50 space-y-3">
+              <form onSubmit={handleSaveChannelSales} className="p-4 rounded-xl border bg-slate-50 space-y-3">
                 <div className="flex flex-wrap justify-between items-end gap-2">
-                  <div className="font-bold text-sm text-[#091E36]">{isAr ? "ملخص المبيعات اليومية حسب قنوات التوصيل والدفع" : "Daily Sales Summary by Channel & Guests"}</div>
-                  <div>
-                    <label className="block font-bold mb-1 text-slate-600">{isAr ? "تاريخ اليوم" : "Business Date"}</label>
-                    <input type="date" value={msForm.businessDate} onChange={(e) => setMsForm({ ...msForm, businessDate: e.target.value })} className="border rounded-lg px-2.5 py-1.5 bg-white font-bold" />
+                  <div className="font-bold text-sm text-[#091E36]">
+                    {editingSaleId
+                      ? isAr ? `تعديل ملخص المبيعات اليومية (${msForm.businessDate})` : `Edit Daily Channel Sales (${msForm.businessDate})`
+                      : isAr ? "ملخص المبيعات اليومية حسب قنوات التوصيل والدفع" : "Daily Sales Summary by Channel & Guests"}
+                  </div>
+                  <div className="flex items-end gap-2">
+                    <div>
+                      <label className="block font-bold mb-1 text-slate-600">{isAr ? "تاريخ اليوم" : "Business Date"}</label>
+                      <input type="date" value={msForm.businessDate} onChange={(e) => setMsForm({ ...msForm, businessDate: e.target.value })} className="border rounded-lg px-2.5 py-1.5 bg-white font-bold" />
+                    </div>
+                    {editingSaleId && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingSaleId(null);
+                          setMsForm(EMPTY_CHANNEL_FORM(msForm.businessDate));
+                        }}
+                        className="h-[34px] px-3 rounded-lg border bg-white font-bold text-slate-600"
+                      >
+                        {isAr ? "إلغاء التعديل" : "Cancel Edit"}
+                      </button>
+                    )}
                   </div>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
@@ -1245,25 +1493,29 @@ export default function LuqmaOperationsPage() {
                     </div>
                   ))}
                 </div>
-                <div className="flex justify-end"><button type="submit" className="px-4 py-2 rounded-lg bg-[#091E36] text-white font-bold">{isAr ? "حفظ ملخص القنوات" : "Save Channel Summary"}</button></div>
+                <div className="flex justify-end">
+                  <button type="submit" className="px-4 py-2 rounded-lg bg-[#091E36] text-white font-bold">
+                    {editingSaleId
+                      ? isAr ? "حفظ تعديل المبيعات" : "Save Edited Sales"
+                      : isAr ? "حفظ ملخص القنوات" : "Save Channel Summary"}
+                  </button>
+                </div>
               </form>
 
-              <div className="border-t pt-5"><AiForecastPanel onApplied={refreshLive} /></div>
+              <div className="border-t pt-5"><AiForecastPanel onApplied={refreshLive} restaurantId={activeRestaurant?.id} /></div>
             </div>
           )}
 
-          {/* TAB 4: PRODUCTION & COMMISSARY TRANSFERS */}
           {activeTab === "production" && (
             <div className="space-y-6">
               <div className="p-3 rounded-lg border bg-emerald-50/50 flex justify-between items-center text-xs">
                 <strong>{isAr ? "تنفيذ دفعة تحضير يومي (Daily Prep)" : "Execute Daily Prep Batch"}</strong>
-                <button onClick={async () => { await fetch("/api/operations/actions", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "EXECUTE_PREP", recipeId: 2, batchCount: 1, totalCostBhd: 4.5 }) }); setPostUpMessage(isAr ? "تم تنفيذ دفعة التحضير." : "Prep executed."); }} className="px-3 py-1.5 rounded-lg bg-[#009B4D] text-white font-bold inline-flex items-center gap-1"><CheckCircle2 className="w-3.5 h-3.5" /> {isAr ? "تنفيذ" : "Execute"}</button>
+                <button onClick={async () => { await fetch("/api/operations/actions", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "EXECUTE_PREP", restaurantId: activeRestaurant?.id, recipeId: 2, batchCount: 1, totalCostBhd: 4.5 }) }); setPostUpMessage(isAr ? "تم تنفيذ دفعة التحضير." : "Prep executed."); }} className="px-3 py-1.5 rounded-lg bg-[#009B4D] text-white font-bold inline-flex items-center gap-1"><CheckCircle2 className="w-3.5 h-3.5" /> {isAr ? "تنفيذ" : "Execute"}</button>
               </div>
               <CommissaryTransfersPanel />
             </div>
           )}
 
-          {/* TAB 5: STAFF PAYROLL (WHITE-LABEL RESTAURANT PAYSLIPS + LOGO UPLOAD + FULL ROSTER EXPORT) */}
           {activeTab === "labor" && (
             <div className="space-y-6 text-xs">
               {activeRestaurant && (
@@ -1335,14 +1587,27 @@ export default function LuqmaOperationsPage() {
               )}
 
               <div className="p-4 rounded-xl border bg-slate-50 flex flex-wrap justify-between items-center gap-3">
-                <div>
-                  <div className="font-bold text-sm text-[#091E36]">
-                    {isAr ? `كشف الرواتب الشهري التلقائي — شهر (${payrollMonth})` : `Auto-Detected Monthly Payroll — (${payrollMonth})`}
+                <div className="flex flex-wrap items-center gap-3">
+                  <div>
+                    <label className="block font-bold mb-1 text-slate-600">
+                      {isAr ? "شهر الرواتب (إدخال يدوي — البداية 2026-11)" : "Payroll Month (Manual Start 2026-11)"}
+                    </label>
+                    <input
+                      type="month"
+                      value={payrollMonth}
+                      onChange={(e) => handlePayrollMonthChange(e.target.value)}
+                      className="border rounded-lg px-3 py-1.5 bg-white font-bold text-[#091E36]"
+                    />
                   </div>
-                  <div className="text-slate-600 mt-0.5">
-                    {isAr
-                      ? `عدد الموظفين: ${payrollEmployees.length} · مجموع صافي الرواتب المستحقة: ${formatCurrency(payrollTotals.net, currency)}`
-                      : `Employees: ${payrollEmployees.length} · Total Net Payable: ${formatCurrency(payrollTotals.net, currency)}`}
+                  <div>
+                    <div className="font-bold text-sm text-[#091E36]">
+                      {isAr ? `ملف الرواتب — شهر (${payrollMonth})` : `Payroll Roster — (${payrollMonth})`}
+                    </div>
+                    <div className="text-slate-600 mt-0.5">
+                      {isAr
+                        ? `عدد الموظفين: ${payrollEmployees.length} · مجموع صافي الرواتب المستحقة: ${formatCurrency(payrollTotals.net, currency)}`
+                        : `Employees: ${payrollEmployees.length} · Total Net Payable: ${formatCurrency(payrollTotals.net, currency)}`}
+                    </div>
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -1350,19 +1615,13 @@ export default function LuqmaOperationsPage() {
                     onExportExcel={exportAllEmployeesPayrollExcel}
                     onExportPdf={exportAllEmployeesPayrollPdf}
                   />
-                  {payrollApproved ? (
-                    <span className="px-3 py-1.5 rounded-lg bg-emerald-100 text-[#009B4D] font-bold">
-                      ✓ {isAr ? `تم اعتماد رواتب شهر ${payrollMonth}` : `Payroll ${payrollMonth} Approved`}
-                    </span>
-                  ) : (
-                    <button onClick={approveMonthlyPayroll} className="px-4 py-2 rounded-lg bg-[#091E36] text-white font-bold">
-                      {isAr ? `اعتماد ملف الرواتب لشهر ${payrollMonth}` : `Approve ${payrollMonth} Payroll`}
-                    </button>
-                  )}
+                  <button onClick={approveMonthlyPayroll} className="px-4 py-2 rounded-lg bg-[#091E36] text-white font-bold">
+                    {isAr ? `إغلاق واعتماد رواتب شهر ${payrollMonth}` : `Close & Approve ${payrollMonth} Payroll`}
+                  </button>
                 </div>
               </div>
 
-              <form onSubmit={async (e) => { e.preventDefault(); await fetch("/api/labor/payroll", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...empForm, restaurantId: activeRestaurant?.id }) }); setEmpForm({ fullNameAr: "", fullNameEn: "", jobTitle: "Chef", basicSalaryBhd: "250.000", allowancesBhd: "30.000", overtimeHours: "0", bonusesBhd: "0.000", advancesBhd: "0.000", sioDeductionBhd: "0.000", payrollStartDay: "1", payrollEndDay: "30" }); refreshLive(activeRestaurant?.id); }} className="p-4 rounded-xl border bg-slate-50 grid grid-cols-2 md:grid-cols-5 gap-2.5 items-end">
+              <form onSubmit={async (e) => { e.preventDefault(); await fetch("/api/labor/payroll", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...empForm, payrollMonth, restaurantId: activeRestaurant?.id }) }); setEmpForm({ fullNameAr: "", fullNameEn: "", jobTitle: "Chef", basicSalaryBhd: "250.000", allowancesBhd: "30.000", overtimeHours: "0", bonusesBhd: "0.000", advancesBhd: "0.000", sioDeductionBhd: "0.000", payrollStartDay: "1", payrollEndDay: "30" }); refreshLive(activeRestaurant?.id, payrollMonth); }} className="p-4 rounded-xl border bg-slate-50 grid grid-cols-2 md:grid-cols-5 gap-2.5 items-end">
                 <div><label className="block font-bold mb-1 text-slate-600">{isAr ? "اسم الموظف (عربي)" : "Name (AR)"}</label><input required value={empForm.fullNameAr} onChange={(e) => setEmpForm({ ...empForm, fullNameAr: e.target.value })} className="w-full border rounded-lg px-2.5 py-2 bg-white" /></div>
                 <div><label className="block font-bold mb-1 text-slate-600">{isAr ? "اسم الموظف (إنجليزي)" : "Name (EN)"}</label><input required value={empForm.fullNameEn} onChange={(e) => setEmpForm({ ...empForm, fullNameEn: e.target.value })} className="w-full border rounded-lg px-2.5 py-2 bg-white" /></div>
                 <div><label className="block font-bold mb-1 text-slate-600">{isAr ? "الوظيفة" : "Job Title"}</label><input required value={empForm.jobTitle} onChange={(e) => setEmpForm({ ...empForm, jobTitle: e.target.value })} className="w-full border rounded-lg px-2.5 py-2 bg-white" /></div>
@@ -1375,7 +1634,7 @@ export default function LuqmaOperationsPage() {
                 <button type="submit" className="h-[38px] rounded-lg bg-[#009B4D] text-white font-bold">+ {isAr ? "إضافة موظف" : "Add Staff"}</button>
               </form>
 
-              <form onSubmit={async (e) => { e.preventDefault(); if (!absenceForm.employeeId) return; await fetch("/api/labor/payroll", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "ADD_ABSENCE", restaurantId: activeRestaurant?.id, ...absenceForm }) }); refreshLive(activeRestaurant?.id); }} className="p-4 rounded-xl border bg-red-50/40 border-red-100 grid grid-cols-1 md:grid-cols-5 gap-2.5 items-end">
+              <form onSubmit={async (e) => { e.preventDefault(); if (!absenceForm.employeeId) return; await fetch("/api/labor/payroll", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "ADD_ABSENCE", restaurantId: activeRestaurant?.id, ...absenceForm }) }); refreshLive(activeRestaurant?.id, payrollMonth); }} className="p-4 rounded-xl border bg-red-50/40 border-red-100 grid grid-cols-1 md:grid-cols-5 gap-2.5 items-end">
                 <div><label className="block font-bold mb-1 text-red-800">{isAr ? "الموظف" : "Employee"}</label><select required value={absenceForm.employeeId} onChange={(e) => setAbsenceForm({ ...absenceForm, employeeId: e.target.value })} className="w-full border rounded-lg px-2.5 py-2 bg-white font-semibold"><option value="">-- {isAr ? "اختر" : "Select"} --</option>{payrollEmployees.map((e) => <option key={e.id} value={e.id}>{isAr ? e.fullNameAr : e.fullNameEn}</option>)}</select></div>
                 <div><label className="block font-bold mb-1 text-red-800">{isAr ? "تاريخ الغياب" : "Absence Date"}</label><input required type="date" value={absenceForm.absenceDate} onChange={(e) => setAbsenceForm({ ...absenceForm, absenceDate: e.target.value })} className="w-full border rounded-lg px-2.5 py-2 bg-white" /></div>
                 <div><label className="block font-bold mb-1 text-red-800">{isAr ? "عدد الأيام" : "Days"}</label><input required type="number" step="0.5" min="0.5" value={absenceForm.daysCount} onChange={(e) => setAbsenceForm({ ...absenceForm, daysCount: e.target.value })} className="w-full border rounded-lg px-2.5 py-2 bg-white" /></div>
@@ -1500,10 +1759,8 @@ export default function LuqmaOperationsPage() {
             </div>
           )}
 
-          {/* TAB 6: PROFIT & LOSS (P&L) + FIXED/VARIABLE COSTS + DELIVERY COMMISSIONS */}
           {activeTab === "gl" && <ProfitAndLossPanel />}
 
-          {/* TAB 7: FILES & SAFE */}
           {activeTab === "files" && (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs tabular-nums">
               <div className="p-4 rounded-xl border bg-slate-50 space-y-2">
@@ -1515,13 +1772,14 @@ export default function LuqmaOperationsPage() {
                 <div className="grid grid-cols-3 gap-2 items-end">
                   <div><label className="block font-bold mb-1 text-slate-600">{isAr ? "الإيداعات (Drops)" : "Drops (BHD)"}</label><input value={safeDrop} onChange={(e) => setSafeDrop(e.target.value)} className="w-full border rounded px-2 py-1.5" /></div>
                   <div><label className="block font-bold mb-1 text-slate-600">{isAr ? "المصروفات (Payouts)" : "Payouts (BHD)"}</label><input value={safePayout} onChange={(e) => setSafePayout(e.target.value)} className="w-full border rounded px-2 py-1.5" /></div>
-                  <button onClick={async () => { await fetch("/api/operations/actions", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "LOG_SAFE", openingBalanceBhd: 250, cashDropsBhd: Number(safeDrop), payoutsBhd: Number(safePayout) }) }); refreshLive(); }} className="h-[34px] rounded bg-[#091E36] text-white font-bold">{isAr ? "حفظ" : "Save"}</button>
+                  <button onClick={async () => { await fetch("/api/operations/actions", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "LOG_SAFE", restaurantId: activeRestaurant?.id, openingBalanceBhd: 250, cashDropsBhd: Number(safeDrop), payoutsBhd: Number(safePayout) }) }); refreshLive(); }} className="h-[34px] rounded bg-[#091E36] text-white font-bold">{isAr ? "حفظ" : "Save"}</button>
                 </div>
               </div>
             </div>
           )}
         </div>
       </div>
+
       {editingEmp && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
           <form onSubmit={saveEditedEmployee} className="bg-white rounded-2xl max-w-2xl w-full p-6 space-y-4 text-xs shadow-2xl">

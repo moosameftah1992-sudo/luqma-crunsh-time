@@ -53,18 +53,41 @@ interface ForecastPayload {
   };
 }
 
-export function AiForecastPanel({ onApplied }: { onApplied?: () => void }) {
+interface GeneratedShiftItem {
+  id?: number;
+  station: string;
+  shiftDate: string;
+  startTime: string;
+  endTime: string;
+  scheduledCostBhd: string;
+  status: string;
+}
+
+export function AiForecastPanel({
+  onApplied,
+  restaurantId,
+}: {
+  onApplied?: () => void;
+  restaurantId?: number | null;
+}) {
   const { isAr, currency } = useLocale();
   const [eventMultiplier, setEventMultiplier] = useState("1.00");
   const [horizonDays, setHorizonDays] = useState("7");
   const [loading, setLoading] = useState(false);
+  const [submittingPo, setSubmittingPo] = useState(false);
+  const [submittingSchedule, setSubmittingSchedule] = useState(false);
   const [actionMsg, setActionMsg] = useState("");
+  const [actionIsError, setActionIsError] = useState(false);
   const [forecast, setForecast] = useState<ForecastPayload | null>(null);
+  const [generatedSchedule, setGeneratedSchedule] = useState<GeneratedShiftItem[]>([]);
 
   const loadForecast = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch(`/api/ai/forecast?horizonDays=${horizonDays}&eventMultiplier=${eventMultiplier}`);
+      const restQuery = restaurantId ? `&restaurantId=${restaurantId}` : "";
+      const res = await fetch(
+        `/api/ai/forecast?horizonDays=${horizonDays}&eventMultiplier=${eventMultiplier}${restQuery}`
+      );
       if (res.ok) {
         const json = await res.json();
         setForecast(json.forecast);
@@ -72,50 +95,102 @@ export function AiForecastPanel({ onApplied }: { onApplied?: () => void }) {
     } finally {
       setLoading(false);
     }
-  }, [horizonDays, eventMultiplier]);
+  }, [horizonDays, eventMultiplier, restaurantId]);
 
   useEffect(() => {
     loadForecast();
   }, [loadForecast]);
 
   async function applyAiPo() {
-    if (!forecast) return;
-    const total = forecast.suggestedOrders.reduce((s, r) => s + r.estimatedOrderCostBhd, 0);
-    const res = await fetch("/api/ai/forecast", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "APPLY_DYNAMIC_PAR_PO", totalBhd: total || 85 }),
-    });
-    if (res.ok) {
-      const j = await res.json();
-      setActionMsg(
-        isAr
-          ? `تم توليد وحفظ أمر الشراء بالذكاء الاصطناعي (${j.po?.poNumber}) في قاعدة البيانات بنجاح.`
-          : `AI Dynamic Par PO (${j.po?.poNumber}) generated and saved to PostgreSQL.`
-      );
-      onApplied?.();
+    if (!forecast || submittingPo) return;
+    setSubmittingPo(true);
+    setActionMsg("");
+    try {
+      const total = forecast.suggestedOrders.reduce((s, r) => s + r.estimatedOrderCostBhd, 0);
+      const res = await fetch("/api/ai/forecast", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "APPLY_DYNAMIC_PAR_PO",
+          totalBhd: total || 85,
+          ...(restaurantId ? { restaurantId } : {}),
+        }),
+      });
+      const j = await res.json().catch(() => ({}));
+      if (res.ok) {
+        setActionIsError(false);
+        setActionMsg(
+          isAr
+            ? `تم توليد وحفظ أمر الشراء بالذكاء الاصطناعي (${j.po?.poNumber || ""}) في قاعدة البيانات بنجاح.`
+            : `AI Dynamic Par PO (${j.po?.poNumber || ""}) generated and saved to database.`
+        );
+        onApplied?.();
+      } else {
+        setActionIsError(true);
+        setActionMsg(
+          isAr
+            ? j.errorAr || j.error || "تعذر توليد أمر الشراء بالذكاء الاصطناعي."
+            : j.errorEn || j.error || "Failed to generate AI Purchase Order."
+        );
+      }
+    } catch {
+      setActionIsError(true);
+      setActionMsg(isAr ? "حدث خطأ في الاتصال أثناء توليد أمر الشراء." : "Network error while generating AI PO.");
+    } finally {
+      setSubmittingPo(false);
     }
   }
 
   async function applyAiSchedule() {
-    if (!forecast) return;
-    const res = await fetch("/api/ai/forecast", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        action: "APPLY_AI_SCHEDULE",
-        shiftDate: forecast.dailyForecast[0]?.date,
-        stations: forecast.laborSummary.stations,
-      }),
-    });
-    if (res.ok) {
-      const j = await res.json();
-      setActionMsg(
-        isAr
-          ? `تم توليد وحفظ جدول الورديات التلقائي (${j.shiftsCreated} محطات) ليوم الغد بنجاح.`
-          : `AI Auto-Schedule generated (${j.shiftsCreated} stations) for tomorrow.`
-      );
-      onApplied?.();
+    if (!forecast || submittingSchedule) return;
+    setSubmittingSchedule(true);
+    setActionMsg("");
+    try {
+      const targetShiftDate = forecast.dailyForecast[0]?.date;
+      const res = await fetch("/api/ai/forecast", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "APPLY_AI_SCHEDULE",
+          shiftDate: targetShiftDate,
+          stations: forecast.laborSummary.stations,
+          ...(restaurantId ? { restaurantId } : {}),
+        }),
+      });
+      const j = await res.json().catch(() => ({}));
+      if (res.ok) {
+        setActionIsError(false);
+        const savedShifts: GeneratedShiftItem[] =
+          Array.isArray(j.shifts) && j.shifts.length > 0
+            ? j.shifts
+            : forecast.laborSummary.stations.map((st) => ({
+                station: st.station,
+                shiftDate: j.shiftDate || targetShiftDate || "",
+                startTime: "10:00",
+                endTime: "18:00",
+                scheduledCostBhd: Number(st.projectedLaborCostBhd || 0).toFixed(3),
+                status: "PUBLISHED",
+              }));
+        setGeneratedSchedule(savedShifts);
+        setActionMsg(
+          isAr
+            ? `تم توليد وحفظ جدول الورديات التلقائي (${j.shiftsCreated || savedShifts.length} محطات) بنجاح.`
+            : `AI Auto-Schedule generated (${j.shiftsCreated || savedShifts.length} stations) successfully.`
+        );
+        onApplied?.();
+      } else {
+        setActionIsError(true);
+        setActionMsg(
+          isAr
+            ? j.errorAr || j.error || "تعذر توليد جدول الورديات التلقائي."
+            : j.errorEn || j.error || "Failed to generate AI shift schedule."
+        );
+      }
+    } catch {
+      setActionIsError(true);
+      setActionMsg(isAr ? "حدث خطأ في الاتصال أثناء توليد جدول الورديات." : "Network error while generating AI schedule.");
+    } finally {
+      setSubmittingSchedule(false);
     }
   }
 
@@ -188,7 +263,7 @@ export function AiForecastPanel({ onApplied }: { onApplied?: () => void }) {
               }
             />
           )}
-          <button onClick={loadForecast} className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border bg-slate-50 font-bold">
+          <button type="button" onClick={loadForecast} className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border bg-slate-50 font-bold">
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
             {isAr ? "إعادة الحساب" : "Recalculate"}
           </button>
@@ -196,7 +271,13 @@ export function AiForecastPanel({ onApplied }: { onApplied?: () => void }) {
       </div>
 
       {actionMsg && (
-        <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-xs font-bold text-[#009B4D]">
+        <div
+          className={`p-3 rounded-lg border text-xs font-bold ${
+            actionIsError
+              ? "bg-red-50 border-red-200 text-red-700"
+              : "bg-emerald-50 border-emerald-200 text-[#009B4D]"
+          }`}
+        >
           {actionMsg}
         </div>
       )}
@@ -263,9 +344,16 @@ export function AiForecastPanel({ onApplied }: { onApplied?: () => void }) {
                 <h3 className="text-xs font-bold text-[#091E36]">
                   {isAr ? "الطلب المقترح بالذكاء الاصطناعي (Dynamic Par)" : "AI Dynamic Par Suggested Orders"}
                 </h3>
-                <button onClick={applyAiPo} className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#009B4D] text-white text-[11px] font-bold">
+                <button
+                  type="button"
+                  onClick={applyAiPo}
+                  disabled={submittingPo}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#009B4D] text-white text-[11px] font-bold disabled:opacity-60 cursor-pointer"
+                >
                   <ShoppingCart className="w-3.5 h-3.5" />
-                  {isAr ? "توليد أمر شراء (PO)" : "Generate AI PO"}
+                  {submittingPo
+                    ? isAr ? "جاري التوليد..." : "Generating..."
+                    : isAr ? "توليد أمر شراء (PO)" : "Generate AI PO"}
                 </button>
               </div>
               <table className="w-full text-[11px] text-right tabular-nums">
@@ -291,9 +379,16 @@ export function AiForecastPanel({ onApplied }: { onApplied?: () => void }) {
                 <h3 className="text-xs font-bold text-[#091E36]">
                   {isAr ? "توزيع ساعات العمالة الذكي حسب المحطات" : "AI Auto-Scheduling Station Demand"}
                 </h3>
-                <button onClick={applyAiSchedule} className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#091E36] text-white text-[11px] font-bold">
+                <button
+                  type="button"
+                  onClick={applyAiSchedule}
+                  disabled={submittingSchedule}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#091E36] text-white text-[11px] font-bold disabled:opacity-60 cursor-pointer"
+                >
                   <CalendarClock className="w-3.5 h-3.5 text-[#F59500]" />
-                  {isAr ? "توليد جدول الورديات" : "Apply AI Schedule"}
+                  {submittingSchedule
+                    ? isAr ? "جاري التوليد..." : "Generating..."
+                    : isAr ? "توليد جدول الورديات" : "Apply AI Schedule"}
                 </button>
               </div>
               <table className="w-full text-[11px] text-right tabular-nums">
@@ -311,6 +406,22 @@ export function AiForecastPanel({ onApplied }: { onApplied?: () => void }) {
                   ))}
                 </tbody>
               </table>
+
+              {generatedSchedule.length > 0 && (
+                <div className="pt-2 border-t space-y-1.5">
+                  <div className="text-[11px] font-bold text-[#009B4D]">
+                    {isAr ? "جدول الورديات المعتمد والمحفوظ:" : "Saved AI Shift Schedule:"}
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px] tabular-nums">
+                    {generatedSchedule.map((sh, i) => (
+                      <div key={sh.id || i} className="p-2 rounded bg-slate-50 border flex justify-between items-center">
+                        <span className="font-bold text-[#091E36]">{sh.station} ({sh.shiftDate})</span>
+                        <span className="text-slate-600">{sh.startTime}–{sh.endTime} · {formatCurrency(sh.scheduledCostBhd, currency)}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         </>
