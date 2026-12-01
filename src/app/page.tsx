@@ -84,6 +84,18 @@ export default function LuqmaOperationsPage() {
   const [manualSalesList, setManualSalesList] = useState<{ id: number; businessDate: string; totalSalesBhd: string; totalGuests: number; talabatBhd: string; talabatGuests: number; keetaBhd: string; keetaGuests: number; jahezBhd: string; jahezGuests: number; ahlanBhd: string; ahlanGuests: number; cardBhd: string; cardGuests: number; cashBhd: string; cashGuests: number }[]>([]);
   const [msForm, setMsForm] = useState({ businessDate: new Date().toISOString().slice(0, 10), talabatBhd: "0", talabatGuests: "0", keetaBhd: "0", keetaGuests: "0", jahezBhd: "0", jahezGuests: "0", ahlanBhd: "0", ahlanGuests: "0", cardBhd: "0", cardGuests: "0", cashBhd: "0", cashGuests: "0" });
 
+  // Sales History Range Filter (Daily / Weekly / Monthly / Custom Dates)
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const weekAgoIso = new Date(Date.now() - 6 * 86400000).toISOString().slice(0, 10);
+  const monthStartIso = `${todayIso.slice(0, 7)}-01`;
+  const [salesRangeMode, setSalesRangeMode] = useState<"DAILY" | "WEEKLY" | "MONTHLY" | "CUSTOM">("MONTHLY");
+  const [salesFromDate, setSalesFromDate] = useState(monthStartIso);
+  const [salesToDate, setSalesToDate] = useState(todayIso);
+
+  // Completed Counts Filter
+  const [completedCountTypeFilter, setCompletedCountTypeFilter] = useState<"ALL" | "MONTHLY" | "WEEKLY" | "DAILY">("ALL");
+  const [completedCountSearch, setCompletedCountSearch] = useState("");
+
   // Physical Count Sheet state
   const [countFreq, setCountFreq] = useState<"MONTHLY" | "WEEKLY" | "DAILY">("MONTHLY");
   const [weekStartDay, setWeekStartDay] = useState("Mon");
@@ -167,6 +179,58 @@ export default function LuqmaOperationsPage() {
   }
 
   useEffect(() => { refreshLive(); }, []);
+
+  function applySalesPreset(mode: "DAILY" | "WEEKLY" | "MONTHLY" | "CUSTOM") {
+    setSalesRangeMode(mode);
+    const refDate = msForm.businessDate || todayIso;
+    if (mode === "DAILY") {
+      setSalesFromDate(refDate);
+      setSalesToDate(refDate);
+    } else if (mode === "WEEKLY") {
+      const baseMs = new Date(`${refDate}T00:00:00`).getTime();
+      const fromStr = Number.isNaN(baseMs) ? weekAgoIso : new Date(baseMs - 6 * 86400000).toISOString().slice(0, 10);
+      setSalesFromDate(fromStr);
+      setSalesToDate(refDate);
+    } else if (mode === "MONTHLY") {
+      setSalesFromDate(`${refDate.slice(0, 7)}-01`);
+      setSalesToDate(refDate > `${refDate.slice(0, 7)}-01` ? refDate : todayIso);
+    }
+  }
+
+  const effectiveFromDate = salesRangeMode === "DAILY" ? (msForm.businessDate || todayIso) : salesFromDate;
+  const effectiveToDate = salesRangeMode === "DAILY" ? (msForm.businessDate || todayIso) : salesToDate;
+
+  const filteredSales = manualSalesList.filter((s) => {
+    const d = (s.businessDate || "").slice(0, 10);
+    if (!d) return false;
+    if (effectiveFromDate && d < effectiveFromDate) return false;
+    if (effectiveToDate && d > effectiveToDate) return false;
+    return true;
+  });
+
+  const salesSummary = filteredSales.reduce(
+    (acc, s) => ({
+      totalSales: acc.totalSales + Number(s.totalSalesBhd || 0),
+      totalGuests: acc.totalGuests + Number(s.totalGuests || 0),
+      talabat: acc.talabat + Number(s.talabatBhd || 0),
+      keeta: acc.keeta + Number(s.keetaBhd || 0),
+      jahez: acc.jahez + Number(s.jahezBhd || 0),
+      ahlan: acc.ahlan + Number(s.ahlanBhd || 0),
+      card: acc.card + Number(s.cardBhd || 0),
+      cash: acc.cash + Number(s.cashBhd || 0),
+    }),
+    { totalSales: 0, totalGuests: 0, talabat: 0, keeta: 0, jahez: 0, ahlan: 0, card: 0, cash: 0 }
+  );
+
+  const filteredCompletedCounts = dbData.counts.filter((c) => {
+    const typeMatch = completedCountTypeFilter === "ALL" || (c.countType || "").toUpperCase() === completedCountTypeFilter;
+    if (!typeMatch) return false;
+    if (!completedCountSearch.trim()) return true;
+    const prod = dbData.products.find((p) => p.id === c.productId);
+    const q = completedCountSearch.trim().toLowerCase();
+    const label = `${prod?.nameAr || ""} ${prod?.nameEn || ""} ${prod?.sku || ""} ${c.countType || ""}`.toLowerCase();
+    return label.includes(q);
+  });
 
   async function addQuickSupplier() {
     if (!newSupplierName.trim()) return;
@@ -830,7 +894,7 @@ export default function LuqmaOperationsPage() {
             </div>
           )}
 
-          {/* TAB 2: PRE-POPULATED PHYSICAL COUNT SHEET + MASTER RECONCILIATION REPORT */}
+          {/* TAB 2: PRE-POPULATED PHYSICAL COUNT SHEET + COMPLETED COUNTS + MASTER RECONCILIATION REPORT */}
           {activeTab === "inventory" && (
             <div className="space-y-6 text-xs">
               {/* Master Formula Reconciliation Box */}
@@ -854,6 +918,80 @@ export default function LuqmaOperationsPage() {
               )}
 
               <AvtAndPriceAlertsPanel />
+
+              {/* Completed Counts Archive / Browser */}
+              <div className="p-4 rounded-xl border border-slate-200 bg-white space-y-3">
+                <div className="flex flex-wrap justify-between items-center gap-2">
+                  <div>
+                    <h3 className="font-bold text-sm text-[#091E36]">
+                      {isAr ? `سجل الجرود المكتملة (${filteredCompletedCounts.length})` : `Completed Counts Archive (${filteredCompletedCounts.length})`}
+                    </h3>
+                    <p className="text-[11px] text-slate-500">
+                      {isAr ? "استعرض جميع الجرود المكتملة حسب النوع أو الصنف مع الكميات الفعلية والدفترية والفروقات" : "Browse every completed count by type or item with book qty, physical qty, and variance"}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select
+                      value={completedCountTypeFilter}
+                      onChange={(e) => setCompletedCountTypeFilter(e.target.value as "ALL" | "MONTHLY" | "WEEKLY" | "DAILY")}
+                      className="border rounded-lg px-2.5 py-1.5 bg-slate-50 font-bold"
+                    >
+                      <option value="ALL">{isAr ? "كل الأنواع" : "All Types"}</option>
+                      <option value="MONTHLY">{isAr ? "شهري (MONTHLY)" : "Monthly"}</option>
+                      <option value="WEEKLY">{isAr ? "أسبوعي (WEEKLY)" : "Weekly"}</option>
+                      <option value="DAILY">{isAr ? "يومي (DAILY)" : "Daily"}</option>
+                    </select>
+                    <input
+                      value={completedCountSearch}
+                      onChange={(e) => setCompletedCountSearch(e.target.value)}
+                      placeholder={isAr ? "بحث باسم الصنف أو SKU..." : "Search item or SKU..."}
+                      className="border rounded-lg px-2.5 py-1.5 bg-white w-48"
+                    />
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto border rounded-lg max-h-72">
+                  <table className="w-full text-xs text-right tabular-nums">
+                    <thead className="bg-slate-50 border-b sticky top-0">
+                      <tr>
+                        <th className="p-2">#</th>
+                        <th className="p-2">{isAr ? "نوع الجرد" : "Count Type"}</th>
+                        <th className="p-2">{isAr ? "الصنف" : "Product"}</th>
+                        <th className="p-2">{isAr ? "الرصيد الدفتري" : "Book Qty"}</th>
+                        <th className="p-2">{isAr ? "الكمية الفعلية" : "Physical Qty"}</th>
+                        <th className="p-2">{isAr ? "الفرق (الكمية)" : "Variance Qty"}</th>
+                        <th className="p-2">{isAr ? "قيمة الفرق" : "Variance Value"}</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y">
+                      {filteredCompletedCounts.length === 0 ? (
+                        <tr>
+                          <td colSpan={7} className="p-4 text-center text-slate-400">
+                            {isAr ? "لا توجد جرود مكتملة مطابقة للتصفية الحالية." : "No completed counts match the current filter."}
+                          </td>
+                        </tr>
+                      ) : (
+                        filteredCompletedCounts.map((c) => {
+                          const prod = dbData.products.find((p) => p.id === c.productId);
+                          const varQty = Number(c.varianceQty || 0);
+                          const varVal = Number(c.varianceValueBhd || 0);
+                          return (
+                            <tr key={c.id}>
+                              <td className="p-2 font-mono text-slate-500">#{c.id}</td>
+                              <td className="p-2"><span className="px-2 py-0.5 rounded bg-slate-100 font-bold">{c.countType}</span></td>
+                              <td className="p-2 font-bold text-[#091E36]">{prod ? (isAr ? prod.nameAr : prod.nameEn) : `#${c.productId}`}</td>
+                              <td className="p-2">{c.bookQty}</td>
+                              <td className="p-2 font-bold">{c.physicalQty}</td>
+                              <td className={`p-2 font-bold ${varQty < 0 ? "text-red-600" : varQty > 0 ? "text-[#009B4D]" : "text-slate-600"}`}>{c.varianceQty}</td>
+                              <td className={`p-2 font-bold ${varVal < 0 ? "text-red-600" : "text-[#091E36]"}`}>{formatCurrency(varVal, currency)}</td>
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
 
               <div className="flex flex-wrap justify-between items-center gap-3 pt-2 border-t">
                 <h2 className="font-bold text-sm text-[#091E36] flex items-center gap-2"><ClipboardList className="w-4 h-4 text-[#009B4D]" /> {isAr ? "كشف الجرد الفعلي للأصناف" : "Physical Inventory Count Sheet"}</h2>
@@ -933,9 +1071,117 @@ export default function LuqmaOperationsPage() {
             </div>
           )}
 
-          {/* TAB 3: ITEMIZED DISH SALES (AUTO-DEDUCTS INVENTORY) + MANUAL DAILY CHANNEL SALES + AI FORECAST */}
+          {/* TAB 3: ITEMIZED DISH SALES (AUTO-DEDUCTS INVENTORY) + MANUAL DAILY CHANNEL SALES + SALES PERIOD BROWSER + AI FORECAST */}
           {activeTab === "sales" && (
             <div className="space-y-6 text-xs">
+              {/* Sales History Browser (Daily / Weekly / Monthly / Custom Dates) */}
+              <div className="p-4 rounded-xl border border-slate-200 bg-white space-y-3">
+                <div className="flex flex-wrap justify-between items-center gap-2">
+                  <div>
+                    <h2 className="font-bold text-sm text-[#091E36]">
+                      {isAr ? "استعراض سجلات المبيعات حسب الفترة (يومي / أسبوعي / شهري / مخصص)" : "Sales Records Browser (Daily / Weekly / Monthly / Custom Range)"}
+                    </h2>
+                    <p className="text-[11px] text-slate-500">
+                      {isAr ? `الفترة المعروضة: من ${effectiveFromDate} إلى ${effectiveToDate}` : `Showing range: ${effectiveFromDate} to ${effectiveToDate}`}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {(["DAILY", "WEEKLY", "MONTHLY", "CUSTOM"] as const).map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => applySalesPreset(m)}
+                        className={`px-3 py-1.5 rounded-lg font-bold border transition ${salesRangeMode === m ? "bg-[#091E36] text-white border-[#091E36]" : "bg-slate-50 text-slate-700 hover:bg-slate-100"}`}
+                      >
+                        {m === "DAILY"
+                          ? isAr ? "يومي" : "Daily"
+                          : m === "WEEKLY"
+                          ? isAr ? "أسبوعي" : "Weekly"
+                          : m === "MONTHLY"
+                          ? isAr ? "شهري" : "Monthly"
+                          : isAr ? "تواريخ مخصصة" : "Custom"}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 items-end bg-slate-50 p-3 rounded-lg border">
+                  <div>
+                    <label className="block font-bold mb-1 text-slate-600">{isAr ? "من تاريخ" : "From Date"}</label>
+                    <input
+                      type="date"
+                      value={effectiveFromDate}
+                      onChange={(e) => {
+                        setSalesRangeMode("CUSTOM");
+                        setSalesFromDate(e.target.value);
+                      }}
+                      className="w-full border rounded-lg px-2.5 py-1.5 bg-white font-bold"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-bold mb-1 text-slate-600">{isAr ? "إلى تاريخ" : "To Date"}</label>
+                    <input
+                      type="date"
+                      value={effectiveToDate}
+                      onChange={(e) => {
+                        setSalesRangeMode("CUSTOM");
+                        setSalesToDate(e.target.value);
+                      }}
+                      className="w-full border rounded-lg px-2.5 py-1.5 bg-white font-bold"
+                    />
+                  </div>
+                  <div className="p-2 rounded-lg bg-white border tabular-nums">
+                    <div className="text-[11px] text-slate-500">{isAr ? "إجمالي المبيعات للفترة" : "Period Total Sales"}</div>
+                    <div className="font-bold text-sm text-[#009B4D]">{formatCurrency(salesSummary.totalSales, currency)}</div>
+                  </div>
+                  <div className="p-2 rounded-lg bg-white border tabular-nums">
+                    <div className="text-[11px] text-slate-500">{isAr ? "عدد الأيام / إجمالي الزبائن" : "Days / Total Guests"}</div>
+                    <div className="font-bold text-sm text-[#091E36]">{filteredSales.length} {isAr ? "أيام" : "days"} · {salesSummary.totalGuests}</div>
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto border rounded-lg max-h-64">
+                  <table className="w-full text-xs text-right tabular-nums">
+                    <thead className="bg-slate-50 border-b sticky top-0">
+                      <tr>
+                        <th className="p-2">{isAr ? "التاريخ" : "Date"}</th>
+                        <th className="p-2">{isAr ? "إجمالي المبيعات" : "Total Sales"}</th>
+                        <th className="p-2">{isAr ? "الزبائن" : "Guests"}</th>
+                        <th className="p-2">Talabat</th>
+                        <th className="p-2">Keeta</th>
+                        <th className="p-2">Jahez</th>
+                        <th className="p-2">Ahlan</th>
+                        <th className="p-2">Card</th>
+                        <th className="p-2">Cash</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y">
+                      {filteredSales.length === 0 ? (
+                        <tr>
+                          <td colSpan={9} className="p-4 text-center text-slate-400">
+                            {isAr ? "لا توجد سجلات مبيعات ضمن الفترة المحددة." : "No sales records found in the selected range."}
+                          </td>
+                        </tr>
+                      ) : (
+                        filteredSales.map((s) => (
+                          <tr key={s.id}>
+                            <td className="p-2 font-bold">{s.businessDate}</td>
+                            <td className="p-2 font-bold text-[#009B4D]">{formatCurrency(s.totalSalesBhd, currency)}</td>
+                            <td className="p-2">{s.totalGuests}</td>
+                            <td className="p-2">{formatCurrency(s.talabatBhd, currency)}</td>
+                            <td className="p-2">{formatCurrency(s.keetaBhd, currency)}</td>
+                            <td className="p-2">{formatCurrency(s.jahezBhd, currency)}</td>
+                            <td className="p-2">{formatCurrency(s.ahlanBhd, currency)}</td>
+                            <td className="p-2">{formatCurrency(s.cardBhd, currency)}</td>
+                            <td className="p-2">{formatCurrency(s.cashBhd, currency)}</td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
               {/* Itemized Dish Sales (صنف صنف) */}
               <div className="p-4 rounded-xl border-2 border-emerald-200 bg-emerald-50/30 space-y-3">
                 <div className="flex flex-wrap justify-between items-end gap-3">
